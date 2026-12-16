@@ -3,6 +3,27 @@
   if (window.__zpLive) return;
   window.__zpLive = true;
   var enc = encodeURIComponent;
+
+  /* ---------- opmaak: blijvend in <head> ----------
+     De <style> uit de statische versie staat binnen de container die hieronder wordt vervangen
+     en verdwijnt dus. Daarom zet live.js de opmaak zelf in de <head>. */
+  (function () {
+    if (document.getElementById('zp-live-style')) return;
+    var st = document.createElement('style');
+    st.id = 'zp-live-style';
+    st.textContent = '.zp-bib .zp-entry{margin:.6em 0}' +
+      '.zp-bib .zp-hanging .csl-entry{padding-left:2em;text-indent:-2em}' +
+      '.zp-bib .csl-left-margin{float:left;padding-right:.5em}.zp-bib .csl-right-inline{margin-left:2.5em}' +
+      '.zp-bib .zp-tags,.zp-bib .zp-abstract,.zp-bib .zp-notes{font-size:.9em;margin:.2em 0 0 1em}.zp-highlight{font-weight:bold}' +
+      '.zp-lib-controls{display:flex;flex-wrap:wrap;gap:.5em;margin:0 0 1em}.zp-lib-controls select,.zp-lib-controls input{padding:.3em;max-width:100%}' +
+      '.zp-more{margin:1em 0}.zp-hidden{display:none}';
+    (document.head || document.documentElement).appendChild(st);
+  })();
+
+  /* Meld de pagina dat een live lijst is (her)tekend, bijv. voor een inhoudsopgave */
+  function done(el) {
+    try { el.dispatchEvent(new CustomEvent('zotpress:rendered', { bubbles: true })); } catch (e) {}
+  }
   var yes = function (v) { return /^(yes|true|1)$/i.test(String(v || '')); };
   var list = function (v) { return v ? String(v).replace(/[{}]/g, '').split(',').map(function (s) { return s.trim(); }).filter(Boolean) : []; };
 
@@ -121,12 +142,43 @@
       if (once) return;
     }
   }
+  /* De Zotero-API geeft URL's als kale tekst; maak er links van (zonder afsluitende leestekens) */
+  function trimUrl(u) {
+    for (;;) {
+      var end = u.charAt(u.length - 1);
+      var open = (u.match(/\(/g) || []).length, close = (u.match(/\)/g) || []).length;
+      if (/[.,;:!?'\u2019\u201d"\]]/.test(end) || (end === ')' && close > open)) u = u.slice(0, -1); else break;
+    }
+    return u;
+  }
+  function linkify(root) {
+    var w = document.createTreeWalker(root, 4), n, todo = [];
+    while ((n = w.nextNode())) {
+      if (n.nodeValue.indexOf('http') >= 0 && !(n.parentNode.closest && n.parentNode.closest('a'))) todo.push(n);
+    }
+    todo.forEach(function (node) {
+      var text = node.nodeValue, re = /https?:\/\/[^\s<>"]+/g, last = 0, m, hit = false, frag = document.createDocumentFragment();
+      while ((m = re.exec(text))) {
+        var url = trimUrl(m[0]);
+        hit = true;
+        frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        var a = document.createElement('a'); a.href = url; a.textContent = url; frag.appendChild(a);
+        last = m.index + url.length; re.lastIndex = last;
+      }
+      if (!hit) return;
+      frag.appendChild(document.createTextNode(text.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
   function entryEl(it, o, n) {
     var a = o.a, T = o.ui, el = document.createElement('div');
     el.className = 'zp-entry'; el.id = 'zp-' + it.key;
     var inner = /^\s*<div class="csl-bib-body"[^>]*>([\s\S]*)<\/div>\s*$/.exec(it.bib);
     el.innerHTML = (yes(a.forcenumber || a.forcenumbers) ? '<span class="zp-num">' + n + '.</span> ' : '') + (inner ? inner[1] : it.bib);
+    // The API puts the hanging indent in an inline style on the wrapper we strip; keep it as a class
+    if (yes(a.hangingindent) || /text-indent\s*:\s*-/.test(it.bib)) el.classList.add('zp-hanging');
     var link = d(it).url || (d(it).DOI ? 'https://doi.org/' + d(it).DOI : ''), blank = /^(_blank|new)$/i.test(a.target || '');
+    linkify(el);
     if (blank) [].forEach.call(el.querySelectorAll('a'), function (x) { x.target = '_blank'; x.rel = 'noopener'; });
     function mkLink(txt) { var x = document.createElement('a'); x.href = link; x.textContent = txt; if (blank) { x.target = '_blank'; x.rel = 'noopener'; } return x; }
     if (/^title$/i.test(a.urlwrap || '') && link && d(it).title) textReplace(el, d(it).title, function () { return mkLink(d(it).title); }, true);
@@ -144,8 +196,10 @@
   function typeLabel(o, t) { return (o.types && o.types[t]) || String(t).replace(/([A-Z])/g, ' $1').replace(/^./, function (c) { return c.toUpperCase(); }); }
   function arrange(items, a) {
     var by = (a.sortby || a.sort || 'default').toLowerCase(), desc = /^desc/i.test(a.order || '');
-    var out = items.map(function (it, i) { return { it: it, i: i, v: sortVal(it, by === 'default' ? 'author' : by) }; })
-      .sort(function (x, y) { return x.v < y.v ? -1 : x.v > y.v ? 1 : x.i - y.i; }).map(function (x) { return x.it; });
+    // Tie-break (e.g. several items in one year) on all authors + title, like the static CSL order
+    var tie = function (it) { return creators(it).map(function (c) { return (c.lastName || c.name || '') + ' ' + (c.firstName || ''); }).join(' ').toLowerCase() + '\u0001' + (d(it).title || '').toLowerCase(); };
+    var out = items.map(function (it, i) { return { it: it, i: i, v: sortVal(it, by === 'default' ? 'author' : by), t: tie(it) }; })
+      .sort(function (x, y) { return x.v < y.v ? -1 : x.v > y.v ? 1 : x.t < y.t ? -1 : x.t > y.t ? 1 : x.i - y.i; }).map(function (x) { return x.it; });
     if (desc) out.reverse();
     var lim = parseInt(a.limit, 10); if (lim > 0) out = out.slice(0, lim);
     return out;
@@ -226,7 +280,7 @@
         el.innerHTML = ''; el.appendChild(bar); el.appendChild(out);
         function go() {
           out.innerHTML = '<p class="zp-loading">' + o.ui.loading + '</p>';
-          load(o, s.value ? [s.value] : []).then(function (items) { var inner = document.createElement('div'); renderLib(inner, filter(items, o.a), colMap(cols), o); out.innerHTML = ''; out.appendChild(inner); })
+          load(o, s.value ? [s.value] : []).then(function (items) { var inner = document.createElement('div'); renderLib(inner, filter(items, o.a), colMap(cols), o); out.innerHTML = ''; out.appendChild(inner); done(el); })
             .catch(function () { out.innerHTML = '<p class="zp-none">' + o.ui.error + '</p>'; });
         }
         s.addEventListener('change', go); go();
@@ -237,10 +291,10 @@
     if (o.kind === 'lib') jobs.push(collectionsOf(o));
     Promise.all(jobs).then(function (r) {
       var items = filter(r[0], o.a);
-      if (o.kind === 'lib') { renderLib(el, items, colMap(r[1]), o); return; }
+      if (o.kind === 'lib') { renderLib(el, items, colMap(r[1]), o); done(el); return; }
       var box = document.createElement('div'); box.className = 'zp-bib zotero-bibliography';
       renderList(box, arrange(items, o.a), o);
-      el.innerHTML = ''; el.appendChild(box);
+      el.innerHTML = ''; el.appendChild(box); done(el);
     }).catch(function (e) { if (window.console) console.warn('[zotpress-publii] live laden mislukt, statische versie blijft staan:', e.message); });
   }
   function start() { [].forEach.call(document.querySelectorAll('.zp-live[data-zp]'), run); }
