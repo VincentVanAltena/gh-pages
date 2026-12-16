@@ -1919,4 +1919,115 @@ main {
 .pswp--light .pswp__caption__center {
   color: #4e5360; }
 
+/* ==========================================================
+   CUSTOM: table of contents on pages (left column)
+   ========================================================== */
+/* .container and main have overflow:hidden, which blocks position:sticky.
+   overflow:clip clips the same way but does not create a scroll container. */
+@supports (overflow: clip) {
+  .container--page,
+  .container--page main.u-cutting {
+    overflow: clip; } }
+
+.post__body {
+  position: relative; }
+
+.page-toc {
+  border-left: 2px solid rgba(78, 83, 96, 0.15);
+  font-size: 0.79012rem;
+  line-height: 1.4;
+  margin: 0 0 2rem;
+  padding: 0.25rem 0 0.25rem 1rem; }
+  .page-toc[hidden] {
+    display: none; }
+  .page-toc__title {
+    font-size: 0.6243rem;
+    letter-spacing: 0.08em;
+    margin: 0 0 0.75rem;
+    opacity: 0.7;
+    text-transform: uppercase; }
+  .page-toc__list {
+    list-style: none;
+    margin: 0;
+    padding: 0; }
+  .page-toc__item {
+    align-items: baseline;
+    display: flex;
+    list-style: none;
+    margin: 0 0 0.5rem;
+    padding: 0; }
+    .page-toc__item[hidden] {
+      display: none; }
+    .page-toc__item a {
+      color: inherit;
+      opacity: 0.65;
+      text-decoration: none; }
+      .page-toc__item a:hover,
+      .page-toc__item a.is-active {
+        opacity: 1; }
+      .page-toc__item a.is-active {
+        font-weight: 700; }
+  /* Indent per nesting depth */
+  .page-toc__item--level-1 {
+    padding-left: 0.9rem; }
+  .page-toc__item--level-2 {
+    padding-left: 1.8rem; }
+  /* Expand/collapse arrow; the spacer keeps text of items without children aligned */
+  .page-toc__toggle,
+  .page-toc__spacer {
+    flex: 0 0 1rem;
+    width: 1rem; }
+  .page-toc__toggle {
+    background: none;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    height: 1rem;
+    margin: 0;
+    opacity: 0.65;
+    padding: 0;
+    position: relative; }
+    .page-toc__toggle:hover,
+    .page-toc__toggle:focus-visible {
+      opacity: 1; }
+    .page-toc__toggle:before {
+      border-bottom: 2px solid currentColor;
+      border-right: 2px solid currentColor;
+      content: "";
+      height: 0.35rem;
+      left: 50%;
+      margin: -0.2rem 0 0 -0.25rem;
+      position: absolute;
+      top: 50%;
+      transform: rotate(-45deg);
+      transition: transform .15s ease-out;
+      width: 0.35rem; }
+    .page-toc__toggle[aria-expanded="true"]:before {
+      margin-top: -0.3rem;
+      transform: rotate(45deg); }
+
+.post__entry h1,
+.post__entry h2,
+.post__entry h3 {
+  scroll-margin-top: 5rem; }
+
+/* Beside the text, in the left margin (adjust breakpoint if needed) */
+@media all and (min-width: 75em) {
+  .post--with-toc .page-toc {
+    bottom: 0;
+    right: calc(84.17722% + 2.5rem);
+    margin: 0;
+    padding: 0;
+    border-left: 0;
+    position: absolute;
+    top: 0;
+    width: 12rem; }
+  .post--with-toc .page-toc__inner {
+    border-left: 2px solid rgba(78, 83, 96, 0.15);
+    max-height: calc(100vh - 7rem);
+    overflow-y: auto;
+    padding: 0.25rem 0 0.25rem 1rem;
+    position: sticky;
+    top: 5rem; } }
+
 /*# sourceMappingURL=main.css.map */

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zotpress Picker</title>
+<style>
+:root { --bg:#fff; --bg2:#f5f6f8; --bg3:#e8eaed; --border:#d0d3d8; --text:#1a1d23; --text2:#666; --accent:#2563eb; --accent-h:#1d4ed8; --radius:5px; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; font-size:13px; color:var(--text); background:var(--bg); display:flex; flex-direction:column; height:100vh; overflow:hidden; }
+
+.toolbar { display:flex; align-items:center; gap:7px; padding:8px 10px; border-bottom:1px solid var(--border); background:var(--bg2); flex-shrink:0; }
+.toolbar input[type=search] { flex:1; padding:5px 8px; border:1px solid var(--border); border-radius:var(--radius); font-size:12px; outline:none; }
+.toolbar input:focus { border-color:var(--accent); }
+select.filter { padding:4px 6px; border:1px solid var(--border); border-radius:var(--radius); font-size:12px; background:var(--bg); color:var(--text); outline:none; }
+
+.results { flex:1; overflow-y:auto; padding:5px; }
+.item { display:flex; align-items:flex-start; gap:7px; padding:7px 8px; border:1px solid transparent; border-radius:var(--radius); margin-bottom:3px; cursor:pointer; }
+.item:hover { background:var(--bg2); }
+.item.sel { background:#dbeafe; border-color:#93c5fd; }
+.item-cb { width:14px; height:14px; flex-shrink:0; margin-top:2px; accent-color:var(--accent); }
+.item-body { flex:1; min-width:0; }
+.item-title { font-weight:500; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.item-meta { font-size:11px; color:var(--text2); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.item-type { font-size:10px; background:var(--bg3); border-radius:3px; padding:1px 4px; color:var(--text2); flex-shrink:0; margin-top:1px; }
+.empty { text-align:center; color:var(--text2); padding:30px 10px; font-size:12px; }
+.load-more { text-align:center; padding:8px; cursor:pointer; color:var(--accent); font-size:12px; font-weight:600; }
+
+.footer { padding:8px 10px; border-top:1px solid var(--border); background:var(--bg2); display:flex; gap:6px; align-items:center; flex-shrink:0; }
+.sel-count { font-size:11px; color:var(--text2); flex:1; }
+.btn { padding:6px 12px; border:none; border-radius:var(--radius); font-size:12px; font-weight:600; cursor:pointer; }
+.btn-primary { background:var(--accent); color:#fff; }
+.btn-primary:hover { background:var(--accent-h); }
+.btn-secondary { background:var(--bg3); color:var(--text); }
+.btn-secondary:hover { background:var(--border); }
+
+.format-row { display:flex; align-items:center; gap:5px; padding:0 10px 8px; flex-shrink:0; flex-wrap:wrap; }
+.format-row label { font-size:11px; color:var(--text2); display:flex; align-items:center; gap:3px; cursor:pointer; }
+select.style-sel { padding:3px 5px; border:1px solid var(--border); border-radius:var(--radius); font-size:11px; background:var(--bg); flex:1; min-width:0; outline:none; }
+
+.status { font-size:11px; color:var(--text2); padding:3px 10px; flex-shrink:0; }
+.err { color:#c0392b; }
+
+::-webkit-scrollbar { width:4px; } ::-webkit-scrollbar-track { background:var(--bg2); } ::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <input type="search" id="zpSearch" placeholder="Search title, author, year…" autocomplete="off">
+  <select id="zpYear" class="filter"><option value="">All years</option></select>
+</div>
+<div class="status" id="zpStatus">Loading…</div>
+<div class="results" id="zpResults"></div>
+<div class="format-row">
+  <label>Style:
+    <select id="zpStyle" class="style-sel">
+      <option value="">— default —</option>
+      <option value="apa">APA</option>
+      <option value="chicago-author-date">Chicago (Author-Date)</option>
+      <option value="chicago-notes-bibliography">Chicago (Notes-Bib.)</option>
+      <option value="ieee">IEEE</option>
+      <option value="modern-language-association">MLA</option>
+      <option value="harvard-cite-them-right">Harvard</option>
+      <option value="society-of-biblical-literature-fullnote-bibliography">SBL Fullnote</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="zpIntext"> In-text</label>
+</div>
+<div class="footer">
+  <span class="sel-count" id="zpCount">0 selected</span>
+  <button class="btn btn-secondary" id="zpClear">Clear</button>
+  <button class="btn btn-primary" id="zpInsert">Insert</button>
+</div>
+
+<script>
+(function() {
+'use strict';
+
+var allItems = [], selectedKeys = new Set();
+var PAGE_SIZE = 50, currentPage = 0, currentFiltered = [];
+
+// ── get picker-data.json path from parent window ──
+var PICKER_URL = '';
+  var siteDir = '';
+  [window, window.parent, window.parent.parent].forEach(function(w) {
+    if (siteDir) return;
+    try { var s = w.document.querySelector('#app').__vue__.$store.state.currentSite.siteDir; if (s) siteDir = s; } catch(e) {}
+  });
+  if (siteDir) {
+    PICKER_URL = 'file://' + siteDir + '/input/media/plugins/zotpress-publii/picker-data.json';
+  } else {
+    document.getElementById('zpStatus').textContent = 'Cannot access Publii context';
+    document.getElementById('zpStatus').className = 'status err';
+  }
+
+function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+var TYPE_LABELS = {journalArticle:'Article',book:'Book',bookSection:'Book Section',conferencePaper:'Conf. Paper',thesis:'Thesis',webpage:'Webpage',report:'Report',manuscript:'Manuscript',preprint:'Preprint'};
+function typeLabel(t) { return TYPE_LABELS[t] || t; }
+
+function setStatus(msg, isErr) {
+  var el = document.getElementById('zpStatus');
+  el.textContent = msg;
+  el.className = 'status' + (isErr ? ' err' : '');
+}
+
+// ── load ──
+if (PICKER_URL) {
+  fetch(PICKER_URL).then(function(r) { return r.json(); }).then(function(data) {
+    allItems = (data.items || []).map(function(it) {
+      if (it.k) return it;
+      return { k: it.key||'', ck: it.citekey !== it.key ? it.citekey : undefined,
+               t: it.title||'(no title)', a: it.authors||'', y: it.year||'', tp: it.type||'document',
+               c: it.collections && it.collections.length ? it.collections : undefined,
+               s: ((it.title||'') + ' ' + (it.authors||'') + ' ' + (it.year||'')).toLowerCase() };
+    });
+    buildFilters();
+    setStatus(allItems.length.toLocaleString() + ' items');
+    renderItems();
+  }).catch(function(e) {
+    setStatus('Could not load library. Do a Preview in Publii first.', true);
+  });
+}
+
+function buildFilters() {
+  var years = [...new Set(allItems.map(function(i){ return i.y||i.year||''; }).filter(Boolean))].sort().reverse();
+  document.getElementById('zpYear').innerHTML = '<option value="">All years</option>' +
+    years.map(function(y){ return '<option value="'+esc(y)+'">'+esc(y)+'</option>'; }).join('');
+}
+
+function filtered() {
+  var q = document.getElementById('zpSearch').value.toLowerCase().trim();
+  var yr = document.getElementById('zpYear').value;
+  var result = [];
+  for (var i = 0; i < allItems.length; i++) {
+    var it = allItems[i];
+    if (yr && (it.y||it.year||'') !== yr) continue;
+    if (q.length >= 2 && (it.s||'').indexOf(q) < 0) continue;
+    result.push(i);
+  }
+  return result;
+}
+
+function renderPage(indexes, append) {
+  var html = '';
+  for (var n = 0; n < indexes.length; n++) {
+    var it = allItems[indexes[n]];
+    var key = it.k||it.key||'';
+    var s = selectedKeys.has(key);
+    html += '<div class="item'+(s?' sel':'')+'" data-key="'+esc(key)+'">' +
+      '<input type="checkbox" class="item-cb" '+(s?'checked':'')+' tabindex="-1">' +
+      '<div class="item-body"><div class="item-title">'+esc(it.t||it.title||'(no title)')+'</div>' +
+      '<div class="item-meta">'+esc([(it.a||it.authors||''),(it.y||it.year||'')].filter(Boolean).join(' · '))+'</div></div>' +
+      '<span class="item-type">'+esc(typeLabel(it.tp||it.type||''))+'</span></div>';
+  }
+  if (append) { var more = document.querySelector('.load-more'); if (more) more.remove(); document.getElementById('zpResults').insertAdjacentHTML('beforeend', html); }
+  else document.getElementById('zpResults').innerHTML = html;
+  document.querySelectorAll('.item:not([data-bound])').forEach(function(el) {
+    el.setAttribute('data-bound','1');
+    el.addEventListener('click', function() {
+      var k = el.getAttribute('data-key');
+      if (selectedKeys.has(k)) selectedKeys.delete(k); else selectedKeys.add(k);
+      el.classList.toggle('sel', selectedKeys.has(k));
+      el.querySelector('.item-cb').checked = selectedKeys.has(k);
+      updateCount();
+    });
+  });
+}
+
+function renderItems() {
+  currentPage = 0;
+  currentFiltered = filtered();
+  if (!currentFiltered.length) { document.getElementById('zpResults').innerHTML = '<div class="empty">No items found.</div>'; return; }
+  renderPage(currentFiltered.slice(0, PAGE_SIZE), false);
+  if (currentFiltered.length > PAGE_SIZE) appendLoadMore();
+  updateCount();
+}
+
+function appendLoadMore() {
+  var remaining = currentFiltered.length - (currentPage + 1) * PAGE_SIZE;
+  if (remaining <= 0) return;
+  var btn = document.createElement('div');
+  btn.className = 'load-more';
+  btn.textContent = 'Show ' + Math.min(remaining, PAGE_SIZE).toLocaleString() + ' more…';
+  btn.addEventListener('click', function() {
+    currentPage++;
+    renderPage(currentFiltered.slice(currentPage * PAGE_SIZE, (currentPage+1) * PAGE_SIZE), true);
+    if (currentFiltered.length > (currentPage + 1) * PAGE_SIZE) appendLoadMore();
+  });
+  document.getElementById('zpResults').appendChild(btn);
+}
+
+function updateCount() {
+  document.getElementById('zpCount').textContent = selectedKeys.size + ' selected';
+}
+
+// ── generate shortcode ──
+function generateShortcode() {
+  var keys = [...selectedKeys];
+  if (!keys.length) return '';
+  var style = document.getElementById('zpStyle').value;
+  var intext = document.getElementById('zpIntext').checked;
+  if (intext) {
+    var attrs = 'items="{'+ keys.join('},{')+'"}"';
+    return '[zotpressInText ' + attrs + ']';
+  } else {
+    var sc = '[zotpress items="{'+ keys.join('},{')+'}\"';
+    if (style) sc += ' style="' + style + '"';
+    sc += ']';
+    return sc;
+  }
+}
+
+// ── insert into editor ──
+document.getElementById('zpInsert').addEventListener('click', function() {
+  var sc = generateShortcode();
+  if (!sc) { alert('Select at least one item first.'); return; }
+  // Send shortcode to parent (HugeRTE plugin) via postMessage
+  window.parent.postMessage({ type: 'zotpress-insert', shortcode: sc }, '*');
+});
+
+document.getElementById('zpClear').addEventListener('click', function() {
+  selectedKeys.clear(); currentPage = 0; renderItems();
+});
+
+// ── search/filter ──
+var st;
+document.getElementById('zpSearch').addEventListener('input', function() {
+  clearTimeout(st); st = setTimeout(function(){ currentPage = 0; renderItems(); }, 300);
+});
+document.getElementById('zpYear').addEventListener('change', function() { currentPage = 0; renderItems(); });
+
+})();
+</script>
+</body>
+</html>
